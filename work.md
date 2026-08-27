@@ -236,7 +236,9 @@ pg_gigpo_qwen2.5_7b_8gpu_phase2_20260825_230239.log
 gigpo_qwen2.5_7b_4gpu_baseline_20260826_173122.log
 ```
 
-日志没有提交进Git仓库；关键结果已整理到 [exp.md](exp.md)。
+三份原始日志已按原始字节和SHA-256校验值镜像到
+[experiment_logs](experiment_logs/README.md)；关键结果已整理到
+[exp.md](exp.md)。模型权重、optimizer状态和数据缓存不在Git仓库中。
 
 ## 5. 如何恢复GiGPO基线
 

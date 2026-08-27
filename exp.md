@@ -61,6 +61,10 @@ algorithm.adv_estimator=gigpo
 
 第二阶段从第一阶段的模型权重继续，但optimizer重新初始化，step编号也重新从0开始。因此它属于“从训练后模型继续强化学习”，不是optimizer和scheduler完全无缝续跑。
 
+三次运行的原始console输出保存在
+[experiment_logs](experiment_logs/README.md)，其中包含本文表格对应的metric行、
+checkpoint事件和采样轨迹。
+
 ## 4. PG-GiGPO第一阶段结果
 
 ### 4.1 验证曲线
