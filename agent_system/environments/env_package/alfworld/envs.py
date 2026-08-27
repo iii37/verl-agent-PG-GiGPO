@@ -23,6 +23,7 @@ import torchvision.transforms as T
 import ray
 
 from agent_system.environments.env_package.alfworld.alfworld.agents.environment import get_environment
+from agent_system.environments.env_package.alfworld.progress import AlfworldProgressPotential
 
 ALF_ACTION_LIST=["pass", "goto", "pick", "put", "open", "close", "toggle", "heat", "clean", "cool", "slice", "inventory", "examine", "look"]
 # ALF_ITEM_LIST =
@@ -61,6 +62,34 @@ class AlfworldWorker:
     def __init__(self, config, seed, base_env):
         self.env = base_env.init_env(batch_size=1)  # Each worker holds only one sub-environment
         self.env.seed(seed)
+        self.enable_progress = config['env'].get('enable_progress', False)
+        self.progress = AlfworldProgressPotential() if self.enable_progress else None
+        self.prev_progress = 0.0
+
+    @staticmethod
+    def _first(info, key, default=None):
+        value = info.get(key, default)
+        if isinstance(value, (list, tuple)):
+            return value[0] if value else default
+        return value
+
+    def _compute_progress(self, infos, reset=False):
+        won = bool(self._first(infos, 'won', False))
+        if 'goal_condition_success_rate' in infos:
+            value = float(self._first(infos, 'goal_condition_success_rate', 0.0))
+            task_type = 'native_goal_condition_success_rate'
+        else:
+            facts = self._first(infos, 'facts', ())
+            gamefile = self._first(infos, 'extra.gamefile')
+            if reset:
+                value = self.progress.reset(gamefile, facts, won=won)
+            else:
+                value = self.progress.compute(facts, won=won)
+            task_type = self.progress.task_type
+
+        # Facts are large TextWorld objects and are not needed outside this worker.
+        infos.pop('facts', None)
+        return value, task_type
     
     def step(self, action):
         """Execute a step in the environment"""
@@ -68,12 +97,25 @@ class AlfworldWorker:
         
         obs, scores, dones, infos = self.env.step(actions)
         infos['observation_text'] = obs
+        if self.enable_progress:
+            progress, task_type = self._compute_progress(infos)
+            progress_delta = progress - self.prev_progress
+            self.prev_progress = progress
+            infos['progress_potential'] = [progress]
+            infos['progress_delta'] = [progress_delta]
+            infos['task_type'] = [task_type]
         return obs, scores, dones, infos
     
     def reset(self):
         """Reset the environment"""
         obs, infos = self.env.reset()
         infos['observation_text'] = obs
+        if self.enable_progress:
+            progress, task_type = self._compute_progress(infos, reset=True)
+            self.prev_progress = progress
+            infos['progress_potential'] = [progress]
+            infos['progress_delta'] = [0.0]
+            infos['task_type'] = [task_type]
         return obs, infos
     
     def getobs(self):
@@ -92,6 +134,7 @@ class AlfworldEnvs(gym.Env):
             
         eval_dataset = env_kwargs.get('eval_dataset', 'eval_in_distribution')
         config = load_config_file(alf_config_path)
+        config['env']['enable_progress'] = env_kwargs.get('enable_progress', False)
         env_type = config['env']['type']
         base_env = get_environment(env_type)(config, train_eval='train' if is_train else eval_dataset)
         self.multi_modal = (env_type == 'AlfredThorEnv')

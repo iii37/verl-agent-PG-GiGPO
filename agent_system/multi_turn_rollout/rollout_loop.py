@@ -386,6 +386,16 @@ class TrajectoryCollector:
             assert len(rewards) == batch_size, f"env should return rewards for all environments, got {len(rewards)} rewards for {batch_size} environments"
             batch.non_tensor_batch['rewards'] = torch_to_numpy(rewards, is_object=True)
             batch.non_tensor_batch['active_masks'] = torch_to_numpy(active_masks, is_object=True)
+            if 'progress_delta' in infos[0]:
+                batch.non_tensor_batch['process_rewards'] = np.array(
+                    [info['progress_delta'] for info in infos], dtype=np.float32
+                )
+                batch.non_tensor_batch['progress_potential'] = np.array(
+                    [info['progress_potential'] for info in infos], dtype=np.float32
+                )
+                batch.non_tensor_batch['task_type'] = np.array(
+                    [info['task_type'] for info in infos], dtype=object
+                )
             
             # Update episode lengths for active environments
             batch_list: list[dict] = to_list_of_dict(batch)

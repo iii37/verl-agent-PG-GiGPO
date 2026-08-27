@@ -131,6 +131,47 @@ def compute_step_discounted_returns(batch: DataProto, gamma: float):
     all_returns = torch.tensor(all_returns, dtype=torch.float32, device=batch.batch['input_ids'].device)
     return all_returns
 
+
+def compute_pg_step_discounted_returns(batch: DataProto, gamma: float, lambda_process: float = 0.5):
+    """Compute GiGPO step returns augmented with task-progress rewards.
+
+    The environment outcome reward remains untouched.  Progress is only added
+    to the return consumed by the step-level GiGPO advantage:
+
+        G_pg = discounted(reward + lambda_process * process_reward)
+
+    Linearity makes this equivalent to separately discounting the two reward
+    streams and combining their returns.
+    """
+    if 'process_rewards' not in batch.non_tensor_batch:
+        raise KeyError("PG-GiGPO requires non_tensor_batch['process_rewards']")
+    if lambda_process < 0:
+        raise ValueError(f"lambda_process must be non-negative, got {lambda_process}")
+
+    rewards = batch.non_tensor_batch['rewards'].astype(np.float32)
+    process_rewards = batch.non_tensor_batch['process_rewards'].astype(np.float32)
+    if rewards.shape != process_rewards.shape:
+        raise ValueError(
+            f"rewards and process_rewards must have the same shape, got {rewards.shape} and {process_rewards.shape}"
+        )
+
+    combined_rewards = rewards + lambda_process * process_rewards
+    traj_uids = batch.non_tensor_batch['traj_uid']
+    active_masks = batch.non_tensor_batch['active_masks'].astype(np.float32)
+    all_returns = np.zeros_like(combined_rewards)
+
+    for uid in np.unique(traj_uids):
+        traj_indices = np.where(traj_uids == uid)[0]
+        if not active_masks[traj_indices].all():
+            raise ValueError("active_masks should be all 1s for the same trajectory")
+
+        running_return = 0.0
+        for index_in_batch in reversed(traj_indices):
+            running_return = combined_rewards[index_in_batch] + gamma * running_return
+            all_returns[index_in_batch] = running_return
+
+    return torch.tensor(all_returns, dtype=torch.float32, device=batch.batch['input_ids'].device)
+
 # ---------------------------------------------------------- #
 # ---------------- Core Functions of GiGPO ----------------- #
 # ---------------------------------------------------------- #
@@ -382,4 +423,3 @@ def step_norm_reward(step_rewards: torch.Tensor,
         step_advantages = scores.unsqueeze(-1).tile([1, response_length]) * response_mask
     
     return step_advantages
-

@@ -94,6 +94,7 @@ class AdvantageEstimator(str, Enum):
     RLOO = "rloo"
     GRPO_PASSK = "grpo_passk"
     GiGPO = 'gigpo'
+    PG_GiGPO = 'pg_gigpo'
 
 
 @dataclass
@@ -342,7 +343,7 @@ def compute_advantage(data: DataProto, adv_estimator, gamma=1.0, lam=1.0, num_re
         )
         data.batch["advantages"] = advantages
         data.batch["returns"] = returns
-    elif adv_estimator == AdvantageEstimator.GiGPO:
+    elif adv_estimator in (AdvantageEstimator.GiGPO, AdvantageEstimator.PG_GiGPO):
         advantages, returns = core_gigpo.compute_gigpo_outcome_advantage(
             token_level_rewards=data.batch['token_level_rewards'], # for episode group reward computing
             step_rewards=data.batch['step_rewards'], # for step group reward computing
@@ -451,7 +452,8 @@ class RayPPOTrainer:
             AdvantageEstimator.REMAX,
             AdvantageEstimator.RLOO,
             AdvantageEstimator.REINFORCE_PLUS_PLUS_BASELINE,
-            AdvantageEstimator.GiGPO
+            AdvantageEstimator.GiGPO,
+            AdvantageEstimator.PG_GiGPO,
         ]:
             self.use_critic = False
         else:
@@ -462,6 +464,14 @@ class RayPPOTrainer:
 
     def _validate_config(self):
         config = self.config
+        if config.algorithm.adv_estimator == AdvantageEstimator.PG_GiGPO:
+            if "alfworld" not in config.env.env_name.lower():
+                raise ValueError("PG-GiGPO currently supports ALFWorld only")
+            if not config.env.alfworld.get("enable_progress", False):
+                raise ValueError("PG-GiGPO requires env.alfworld.enable_progress=True")
+            if config.algorithm.pg_gigpo.lambda_process < 0:
+                raise ValueError("algorithm.pg_gigpo.lambda_process must be non-negative")
+
         # number of GPUs total
         n_gpus = config.trainer.n_gpus_per_node * config.trainer.nnodes
 
@@ -1114,6 +1124,21 @@ class RayPPOTrainer:
                             gamma=self.config.algorithm.gamma
                         )
                         batch.batch['step_rewards'] = step_rewards_tensor
+                    elif self.config.algorithm.adv_estimator == AdvantageEstimator.PG_GiGPO:
+                        step_rewards_tensor = core_gigpo.compute_pg_step_discounted_returns(
+                            batch=batch,
+                            gamma=self.config.algorithm.gamma,
+                            lambda_process=self.config.algorithm.pg_gigpo.lambda_process,
+                        )
+                        batch.batch['step_rewards'] = step_rewards_tensor
+                        process_rewards = batch.non_tensor_batch['process_rewards'].astype(np.float32)
+                        progress_potential = batch.non_tensor_batch['progress_potential'].astype(np.float32)
+                        metrics.update({
+                            'pg_gigpo/process_reward_mean': float(process_rewards.mean()),
+                            'pg_gigpo/process_reward_abs_mean': float(np.abs(process_rewards).mean()),
+                            'pg_gigpo/process_reward_nonzero_ratio': float((process_rewards != 0).mean()),
+                            'pg_gigpo/progress_potential_mean': float(progress_potential.mean()),
+                        })
                     
                     batch = adjust_batch(self.config, batch)
 
